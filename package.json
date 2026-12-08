@@ -1,0 +1,23 @@
+{
+  "name": "moa-agent-plugin",
+  "version": "0.1.0",
+  "description": "ak-moa: Mixture-of-Agents MCP server for Claude Code and other coding agents. Several models plan, critique and debate with web search and nested MCP tools; one aggregator merges the advice.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src test",
+    "test": "node --test --test-timeout=60000 test/*.test.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

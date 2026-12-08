@@ -1,0 +1,64 @@
+{
+  "name": "ak-moa",
+  "version": "0.1.0",
+  "description": "Mixture of Agents: several models plan, critique and debate in parallel, with web search and nested MCP tools; one aggregator merges the advice for Claude.",
+  "author": { "name": "chirag127", "url": "https://github.com/chirag127" },
+  "homepage": "https://github.com/chirag127/moa-agent-plugin",
+  "repository": "https://github.com/chirag127/moa-agent-plugin",
+  "license": "MIT",
+  "keywords": ["mixture-of-agents", "mcp", "planning", "critique", "debate", "multi-model"],
+  "userConfig": {
+    "base_url": {
+      "type": "string",
+      "title": "Base URL",
+      "description": "OpenAI-compatible API base URL ending in /v1 (for example a local gateway).",
+      "default": ""
+    },
+    "api_key": {
+      "type": "string",
+      "title": "API key",
+      "description": "Bearer token for the base URL. Leave empty if none is needed.",
+      "sensitive": true,
+      "default": ""
+    },
+    "references": {
+      "type": "string",
+      "title": "Reference models",
+      "description": "Comma list of model:role. Roles: planner, critic, devil, researcher, verifier.",
+      "default": ""
+    },
+    "aggregator": {
+      "type": "string",
+      "title": "Aggregator model",
+      "description": "Model that merges the advice.",
+      "default": ""
+    },
+    "search_model": {
+      "type": "string",
+      "title": "Web search model",
+      "description": "Model used by the web_search tool (for example a Sonar model). Empty turns web search off.",
+      "default": ""
+    },
+    "mcp_config": {
+      "type": "string",
+      "title": "Nested MCP config",
+      "description": "Path to a .mcp.json-style file whose stdio servers the reference models may call. Empty turns this off.",
+      "default": ""
+    }
+  },
+  "mcpServers": {
+    "moa": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
+      "env": {
+        "MOA_BASE_URL": "${user_config.base_url}",
+        "MOA_API_KEY": "${user_config.api_key}",
+        "MOA_REFERENCES": "${user_config.references}",
+        "MOA_AGGREGATOR": "${user_config.aggregator}",
+        "MOA_SEARCH_MODEL": "${user_config.search_model}",
+        "MOA_MCP_CONFIG": "${user_config.mcp_config}"
+      }
+    }
+  }
+}
