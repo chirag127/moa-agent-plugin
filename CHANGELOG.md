@@ -22,6 +22,13 @@
 - `Notes` remove every copy of a model name from error text. Before, a second
   failure in the no-tools fallback still named the model.
 - Hitting the step limit is now an error, not a fake answer.
+- When every reference fails, the error result still has `Raw answers` and
+  `Notes`. The skipped debate round note is kept. The error head names no
+  model.
+- Answers are scrubbed before peers and the aggregator see them. Any
+  reference model name becomes `[model]`. A role the adviser claims ("As the
+  critic") becomes "adviser". `Raw answers` keep the original text.
+- `Notes` also remove peer model names from gateway errors.
 
 ### Added
 

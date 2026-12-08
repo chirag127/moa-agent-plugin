@@ -176,7 +176,9 @@ test('moa_debate runs a second round that sees the first', async () => {
         await peer.request('tools/call', { name: 'moa_debate', arguments: { task: 'A or B?' } }, 30_000);
         const second = gw.seen.filter(s => s.model === 'ref-a').at(-1)?.messages[1].content ?? '';
         assert.match(second, /All advisers answered/);
-        assert.match(second, /ref-b advice/);
+        // Both round 1 answers reach round 2, with the model names scrubbed.
+        assert.equal(second.match(/^## Adviser [AB]\n\[model\] advice; tool said: none$/gm)?.length, 2);
+        assert.doesNotMatch(second, /ref-a|ref-b/);
       },
     );
   } finally {

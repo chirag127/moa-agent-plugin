@@ -51,6 +51,8 @@ export interface MoaOutput {
   /** Failed, truncated and unknown references, skipped debate rounds. Labels only. */
   notes: string[];
   aggregatorError?: string;
+  /** Set when no reference gave a usable answer. The aggregator was not called. */
+  failure?: string;
 }
 
 export interface Adviser {
@@ -117,35 +119,61 @@ export function assignLabels(refs: Reference[], seedText: string): Adviser[] {
   return order.map((refIndex, n) => ({ ref: refs[refIndex], label: `Adviser ${labelName(n)}` }));
 }
 
-/** What peers and the aggregator see: labels and answers only. */
-function renderAnonymous(answers: Answer[]): string {
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Replace every model name in one pass, case-insensitive, as a whole token.
+ * One pass means a replacement is never matched again. Longer names win over their prefixes.
+ */
+export function replaceNames(text: string, names: string[], to: (lowerName: string) => string): string {
+  const unique = [...new Set(names.map(n => n.trim()).filter(Boolean))].sort((x, y) => y.length - x.length);
+  if (!unique.length) return text;
+  const re = new RegExp(`(?<![\\w-])(?:${unique.map(escapeRegex).join('|')})(?![\\w-])`, 'gi');
+  return text.replace(re, m => to(m.toLowerCase()));
+}
+
+/**
+ * An adviser naming its own role, for example "As the critic", "I am acting as planner" or "playing devil's advocate".
+ * Only self-references match, so domain words such as "query planner" stay.
+ */
+const SELF_ROLE =
+  /\b(as|am|i'm|playing|role(?:\s+is|:)?)(\s+(?:the|a|an|your|my)\s+|\s+)(?:adversarial\s+critic|devil['’]?s\s+advocate|planner|critic|devil|researcher|verifier)\b/gi;
+
+/**
+ * Answer text as peers and the aggregator see it.
+ * Any reference model name becomes "[model]", and a role the adviser claims becomes "adviser".
+ */
+export function scrubAnswer(text: string, models: string[]): string {
+  return replaceNames(text, models, () => '[model]').replace(
+    SELF_ROLE,
+    (_m, lead: string, gap: string) => `${lead}${gap}adviser`,
+  );
+}
+
+/** What peers and the aggregator see: labels and scrubbed answers only. */
+function renderAnonymous(answers: Answer[], models: string[]): string {
   return answers
     .map(a => {
       const flag = a.status === 'truncated' ? ' [truncated: it hit the length limit, so it may be incomplete]' : '';
-      return `## ${a.label}${flag}\n${a.answer}`;
+      return `## ${a.label}${flag}\n${scrubAnswer(a.answer, models)}`;
     })
     .join('\n\n');
 }
 
-/** For Claude only: labels mapped to models, roles and statuses. */
-function renderPrivate(answers: Answer[]): string {
-  return answers
-    .map(a => `## ${a.label}: ${a.model} (${a.role}), status ${a.status}\n${a.error ? `ERROR: ${a.error}` : a.answer}`)
-    .join('\n\n');
-}
-
 /**
- * Error text with every copy of the model name removed, so Notes do not reveal the label map.
- * The name can appear more than once, for example when a no-tools fallback also fails.
+ * Error text with every model name removed, so Notes do not reveal the label map.
+ * The failing model becomes "the model", any peer model "another model".
+ * A name can appear more than once, for example when a no-tools fallback also fails.
  */
-function reason(a: Answer): string {
-  const text = a.error ?? 'unknown error';
-  return text.split(`${a.model}: `).join('').split(a.model).join('the model');
+function reason(a: Answer, models: string[]): string {
+  const own = a.model.trim().toLowerCase();
+  const text = (a.error ?? 'unknown error').split(`${a.model}: `).join('');
+  return replaceNames(text, models, m => (m === own ? 'the model' : 'another model'));
 }
 
-function statusNotes(answers: Answer[]): string[] {
+function statusNotes(answers: Answer[], models: string[]): string[] {
   return answers.flatMap(a => {
-    if (a.status === 'error') return [`${a.label} failed and was not sent to the aggregator: ${reason(a)}`];
+    if (a.status === 'error') return [`${a.label} failed and was not sent to the aggregator: ${reason(a, models)}`];
     if (a.status === 'unknown') {
       return [`${a.label} sent no finish_reason, so its answer may be cut off. It was not sent to the aggregator.`];
     }
@@ -162,6 +190,7 @@ export async function runMoa(cfg: Config, input: MoaInput, signal?: AbortSignal)
   const task = taskText(input);
   const advisers = assignLabels(refs, task);
   const byLabel = new Map(advisers.map(a => [a.label, a]));
+  const models = refs.map(r => r.model);
   const run = async (adviser: Adviser, mode: Mode, prompt: string): Promise<Answer> => ({
     ...(await runReference(cfg, adviser.ref, systemFor(adviser.ref, mode), prompt, signal)),
     label: adviser.label,
@@ -175,7 +204,7 @@ export async function runMoa(cfg: Config, input: MoaInput, signal?: AbortSignal)
         `Debate round 2 skipped: ${ok1.length} of ${answers.length} advisers succeeded in round 1, and a debate needs at least 2.`,
       );
     } else {
-      const round1 = renderAnonymous(ok1);
+      const round1 = renderAnonymous(ok1, models);
       const round2 = new Map<string, Answer>();
       await Promise.all(
         ok1.map(async prev => {
@@ -199,12 +228,17 @@ export async function runMoa(cfg: Config, input: MoaInput, signal?: AbortSignal)
     }
   }
   const good = answers.filter(usable);
+  const notes = [...statusNotes(answers, models), ...debateNotes];
   if (!good.length) {
-    throw new Error(
-      `Every reference model failed to give a usable answer (status ok or truncated). The aggregator was not called.\n${renderPrivate(answers)}`,
-    );
+    // Return, not throw, so the caller still gets the Raw answers and the Notes (with any skipped debate round).
+    return {
+      aggregate: '',
+      answers,
+      notes,
+      failure:
+        'Every reference model failed to give a usable answer (status ok or truncated). The aggregator was not called.',
+    };
   }
-  const notes = [...statusNotes(answers), ...debateNotes];
   try {
     const { message } = await chat(cfg, {
       model: cfg.aggregator,
@@ -219,7 +253,7 @@ export async function runMoa(cfg: Config, input: MoaInput, signal?: AbortSignal)
             'Recommendations (ranked, each with a check that proves it), Open questions. ' +
             'Treat answers flagged as truncated as possibly incomplete. Keep sources and tags. Short sentences.',
         },
-        { role: 'user', content: `Mode: ${input.mode}\nTask:\n${task}\n\nAdvisers:\n${renderAnonymous(good)}` },
+        { role: 'user', content: `Mode: ${input.mode}\nTask:\n${task}\n\nAdvisers:\n${renderAnonymous(good, models)}` },
       ],
     });
     return { aggregate: message.content ?? '', answers, notes };

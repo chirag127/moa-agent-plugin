@@ -101,8 +101,13 @@ peer.onRequest = async (method, params, id) => {
         out.aggregatorError ? `Aggregator failed: ${out.aggregatorError}` : '',
         nestedErrors.length ? `Nested MCP servers that failed to start: ${nestedErrors.join('; ')}` : '',
       ].filter(Boolean);
-      const text = `# Aggregated advice (${cfg.aggregator})\n${out.aggregate || '(none)'}\n\n# Raw answers\n${raw}${notes.length ? `\n\n# Notes\n${notes.join('\n')}` : ''}`;
-      return { content: [{ type: 'text', text }] };
+      const notesText = notes.length ? `\n\n# Notes\n${notes.join('\n')}` : '';
+      // When every reference failed, keep the Raw answers and Notes, but mark the result as an error.
+      const head = out.failure
+        ? `ERROR: ${out.failure}`
+        : `# Aggregated advice (${cfg.aggregator})\n${out.aggregate || '(none)'}`;
+      const text = `${head}\n\n# Raw answers\n${raw}${notesText}`;
+      return { content: [{ type: 'text', text }], ...(out.failure ? { isError: true } : {}) };
     } catch (error) {
       return {
         content: [{ type: 'text', text: `ERROR: ${error instanceof Error ? error.message : String(error)}` }],

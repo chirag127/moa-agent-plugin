@@ -133,8 +133,91 @@ test('zero successes: error result, and the aggregator is never called', async (
       task: 'Q',
     });
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /Every reference model failed/);
+    const text = r.content[0].text;
+    assert.match(text, /^ERROR: Every reference model failed/);
     assert.equal(gw.seen.filter(s => s.model === 'agg').length, 0);
+    const [head, rest = ''] = text.split('# Raw answers');
+    assert.ok(!/ref-x|ref-y/.test(head), `error head names a model: ${head}`);
+    const [raw, notes = ''] = rest.split('# Notes');
+    assert.match(raw, /### Adviser [AB], status error: ref-x \(/);
+    assert.match(notes, /Adviser A failed and was not sent to the aggregator: HTTP 400/);
+    assert.match(notes, /Adviser B failed and was not sent to the aggregator: HTTP 400/);
+    assert.ok(!/ref-x|ref-y/.test(notes), `Notes name a model: ${notes}`);
+  } finally {
+    gw.close();
+  }
+});
+
+test('a debate where every reference fails keeps Raw answers and the skipped-round note', async () => {
+  const gw = await gateway(r => (r.model === 'agg' ? reply('MERGED') : bad));
+  try {
+    const r = await call({ MOA_BASE_URL: gw.url, MOA_REFERENCES: 'ref-x,ref-y', MOA_AGGREGATOR: 'agg' }, 'moa_debate', {
+      task: 'A or B?',
+    });
+    assert.equal(r.isError, true);
+    const text = r.content[0].text;
+    assert.match(text, /Every reference model failed/);
+    assert.match(text, /# Raw answers\n/);
+    const notes = text.split('# Notes\n')[1] ?? '';
+    assert.match(notes, /Debate round 2 skipped: 0 of 2 advisers succeeded/);
+    assert.match(notes, /Adviser [AB] failed/);
+    assert.equal(gw.seen.filter(s => s.model === 'ref-x').length, 1);
+    assert.equal(gw.seen.filter(s => s.model === 'agg').length, 0);
+  } finally {
+    gw.close();
+  }
+});
+
+test('an adviser naming itself, its role or a peer is scrubbed before peers and the aggregator see it', async () => {
+  const say: Record<string, string> = {
+    haiku: 'I am haiku, acting as critic. As the critic I say sonnet is wrong.',
+    sonnet: "Playing devil's advocate: SONNET thinks option two. Keep the query planner.",
+    opus: 'My role is planner. Ship option one.',
+  };
+  const gw = await gateway(r => reply(r.model === 'agg' ? 'MERGED' : (say[r.model] ?? 'x')));
+  try {
+    const r = await call(
+      { MOA_BASE_URL: gw.url, MOA_REFERENCES: 'haiku:critic,sonnet:devil,opus:planner', MOA_AGGREGATOR: 'agg' },
+      'moa_debate',
+      { task: 'Which option?' },
+    );
+    assert.equal(r.isError, undefined, r.content[0].text);
+    const round2 = gw.seen.filter(s => s.model !== 'agg' && s.messages[1]?.content?.includes('All advisers answered'));
+    assert.equal(round2.length, 3);
+    const outgoing = [...round2.map(s => s.messages[1].content ?? ''), aggPrompt(gw.seen)];
+    for (const text of outgoing) {
+      assert.doesNotMatch(text, /haiku|sonnet|opus/i);
+      assert.doesNotMatch(text, /as critic|the critic|devil's advocate|role is planner/i);
+      assert.match(text, /I am \[model\], acting as adviser/);
+      assert.match(text, /\[model\] is wrong/);
+      // A domain word that is not a self-claimed role stays.
+      assert.match(text, /query planner/);
+    }
+    // Raw answers returned to Claude keep the original text.
+    assert.match(r.content[0].text.split('# Raw answers')[1], /I am haiku, acting as critic/);
+  } finally {
+    gw.close();
+  }
+});
+
+test('a gateway error that names a peer model does not leak it into Notes', async () => {
+  const gw = await gateway(r => {
+    if (r.model === 'agg') return reply('MERGED');
+    if (r.model === 'ref-bad') {
+      return { status: 400, json: { error: { message: 'ref-bad and ref-ok are unavailable for planner tasks' } } };
+    }
+    return reply('GOOD-TEXT');
+  });
+  try {
+    const r = await call(
+      { MOA_BASE_URL: gw.url, MOA_REFERENCES: 'ref-ok,ref-bad', MOA_AGGREGATOR: 'agg' },
+      'moa_advise',
+      { task: 'Q' },
+    );
+    assert.equal(r.isError, undefined, r.content[0].text);
+    const notes = r.content[0].text.split('# Notes')[1] ?? '';
+    assert.match(notes, /the model and another model are unavailable/);
+    assert.ok(!/ref-ok|ref-bad/.test(notes), `Notes name a model: ${notes}`);
   } finally {
     gw.close();
   }
