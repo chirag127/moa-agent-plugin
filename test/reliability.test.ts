@@ -310,3 +310,57 @@ test('no model names or peer roles inside the prompts sent to advisers and the a
     gw.close();
   }
 });
+
+test('a double failure (tool round trip, then no-tools fallback) keeps model names out of Notes', async () => {
+  let secretCalls = 0;
+  const gw = await gateway(r => {
+    if (r.model === 'agg') return reply('MERGED');
+    if (r.model === 'search') return reply('FOUND');
+    if (r.model === 'secret-model-x') {
+      secretCalls++;
+      if (secretCalls === 1) {
+        return {
+          status: 200,
+          json: {
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    { id: 't1', type: 'function', function: { name: 'web_search', arguments: '{"query":"q"}' } },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          },
+        };
+      }
+      return { status: 502, json: { error: { message: 'invalid tool call' } } };
+    }
+    return reply('GOOD-TEXT');
+  });
+  try {
+    const r = await call(
+      {
+        MOA_BASE_URL: gw.url,
+        MOA_REFERENCES: 'secret-model-x,ref-ok',
+        MOA_AGGREGATOR: 'agg',
+        MOA_SEARCH_MODEL: 'search',
+      },
+      'moa_advise',
+      { task: 'Q' },
+    );
+    assert.equal(r.isError, undefined, r.content[0].text);
+    assert.equal(secretCalls, 3, 'first call, tool round trip, then the no-tools fallback');
+    const text = r.content[0].text;
+    const notes = text.split('# Notes')[1] ?? '';
+    assert.match(notes, /Adviser [AB] failed and was not sent to the aggregator: .*fallback without tools also failed/);
+    assert.ok(!notes.includes('secret-model-x'), `Notes leak the model name: ${notes}`);
+    assert.ok(!aggPrompt(gw.seen).includes('secret-model-x'), 'aggregator prompt leaks the model name');
+    assert.match(text.split('# Notes')[0], /: secret-model-x \(/);
+  } finally {
+    gw.close();
+  }
+});

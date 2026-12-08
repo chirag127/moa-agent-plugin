@@ -134,10 +134,13 @@ function renderPrivate(answers: Answer[]): string {
     .join('\n\n');
 }
 
-/** Error text without a leading "model:" prefix, so Notes do not reveal the label map. */
+/**
+ * Error text with every copy of the model name removed, so Notes do not reveal the label map.
+ * The name can appear more than once, for example when a no-tools fallback also fails.
+ */
 function reason(a: Answer): string {
   const text = a.error ?? 'unknown error';
-  return text.startsWith(`${a.model}: `) ? text.slice(a.model.length + 2) : text;
+  return text.split(`${a.model}: `).join('').split(a.model).join('the model');
 }
 
 function statusNotes(answers: Answer[]): string[] {

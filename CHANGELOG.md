@@ -19,6 +19,8 @@
   skipped, with a note, when fewer than 2 succeeded.
 - Advisers and the aggregator see anonymous labels (Adviser A, B, C) from a
   shuffle seeded by the task text. Only `Raw answers` maps labels to models.
+- `Notes` remove every copy of a model name from error text. Before, a second
+  failure in the no-tools fallback still named the model.
 - Hitting the step limit is now an error, not a fake answer.
 
 ### Added
