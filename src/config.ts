@@ -25,6 +25,24 @@ export interface Config {
 
 const DEFAULT_ROLE_ORDER: Role[] = ['planner', 'critic', 'devil'];
 
+/** Reject an empty list, blank model names and duplicate model:role pairs. */
+export function checkReferences(refs: Reference[]): void {
+  if (!refs.length) {
+    throw new Error('No reference models. Set the references option to a comma list of model:role.');
+  }
+  if (refs.some(r => !r.model.trim())) throw new Error('A reference has a blank model name.');
+  const seen = new Set<string>();
+  const dups = new Set<string>();
+  for (const r of refs) {
+    const key = `${r.model}:${r.role}`;
+    if (seen.has(key)) dups.add(key);
+    seen.add(key);
+  }
+  if (dups.size) {
+    throw new Error(`Duplicate reference ${[...dups].join(', ')}. Each model:role pair may appear only once.`);
+  }
+}
+
 /** "model:role,model,model:role". A missing role cycles planner, critic, devil. */
 export function parseReferences(value: string): Reference[] {
   return value
@@ -62,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       'MOA_REFERENCES is not set. Set the plugin option references, for example "model-a:planner,model-b:critic".',
     );
+  checkReferences(references);
   const aggregator = text(env, 'MOA_AGGREGATOR');
   if (!aggregator)
     throw new Error('MOA_AGGREGATOR is not set. Set the plugin option aggregator to the model that merges the advice.');

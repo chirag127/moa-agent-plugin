@@ -1,9 +1,9 @@
 ---
-name: moa
-description: Get advice from a mixture of models before and after non-trivial work. Call moa_plan at the start, moa_critique before calling work done, moa_debate for hard choices, moa_advise for one question.
+name: get-advice-from-several-models
+description: Get merged advice from several models. Use moa_plan before non-trivial work, moa_critique before calling it done, moa_debate for hard choices.
 ---
 
-# Mixture of Agents
+# Get advice from several models
 
 The `moa` MCP server runs several reference models in parallel. Each one is a
 small agent: it can search the web and call tools from other MCP servers. An
@@ -25,18 +25,32 @@ Skip it for trivial edits and conversational turns.
 
 ## Using the result
 
-The result has two parts:
+The result has up to three parts:
 
 1. `Aggregated advice`: consensus, disagreements, risks, ranked
    recommendations with a check for each, and open questions.
-2. `Raw answers`: each model's own answer, its role and the tools it used.
+2. `Raw answers`: one entry per adviser. Each shows its label (Adviser A, B,
+   C), its status, the model and role behind it, and the tools it used.
+3. `Notes`: failed, truncated or unknown answers, and skipped debate rounds.
+
+Advisers and the aggregator see only the labels, never model names. Only
+`Raw answers` maps labels to models.
+
+Each answer has a status:
+
+- `ok`: a complete answer. It went to the aggregator.
+- `truncated`: it hit the length limit. It went to the aggregator, flagged.
+- `unknown`: the gateway sent no finish reason. It was left out.
+- `error`: no usable answer. It was left out and listed in `Notes`.
 
 Then:
 
 - Act on the consensus and the top recommendations.
 - For each disagreement, check the facts yourself before you pick a side.
-- Treat `[GUESS]` claims as unverified until you confirm them.
-- If a tool result starts with `ERROR`, report it and carry on without it.
+- Treat `[GUESS]` claims and truncated answers as unverified.
+- If a tool result starts with `ERROR`, read it. Fix bad arguments (an empty
+  or duplicate model list) before you call again. Report other errors and
+  carry on without the advice.
 
 ## Cost and speed
 

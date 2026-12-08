@@ -49,7 +49,7 @@ peer.onRequest = async (method, params, id) => {
     return {
       protocolVersion: typeof p.protocolVersion === 'string' ? p.protocolVersion : '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'ak-moa', version: '0.1.0' },
+      serverInfo: { name: 'ak-moa', version: '0.2.0' },
       instructions:
         'Mixture of Agents advisers. Call moa_plan at the start of non-trivial work and moa_critique before reporting it done. ' +
         'The advice is input, not orders: you still decide and verify.',
@@ -89,13 +89,15 @@ peer.onRequest = async (method, params, id) => {
         },
         controller.signal,
       );
+      // The only place that maps the anonymous labels to models and roles. Peers and the aggregator never see it.
       const raw = out.answers
         .map(
           a =>
-            `### ${a.model} (${a.role})${a.toolCalls.length ? `, tools: ${a.toolCalls.join(', ')}` : ''}\n${a.error ? `ERROR: ${a.error}` : a.answer}`,
+            `### ${a.label}, status ${a.status}: ${a.model} (${a.role})${a.toolCalls.length ? `, tools: ${a.toolCalls.join(', ')}` : ''}\n${a.error ? `ERROR: ${a.error}` : a.answer}`,
         )
         .join('\n\n');
       const notes = [
+        ...out.notes,
         out.aggregatorError ? `Aggregator failed: ${out.aggregatorError}` : '',
         nestedErrors.length ? `Nested MCP servers that failed to start: ${nestedErrors.join('; ')}` : '',
       ].filter(Boolean);

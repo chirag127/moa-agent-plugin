@@ -48,7 +48,7 @@ export class McpClient {
     try {
       await this.#peer.request(
         'initialize',
-        { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ak-moa', version: '0.1.0' } },
+        { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ak-moa', version: '0.2.0' } },
         timeoutMs,
       );
     } catch (error) {

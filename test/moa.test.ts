@@ -47,7 +47,10 @@ function fakeGateway(opts: {
         return send(400, { error: { message: 'invalid tool call' } });
       }
       const msg = (content: string | null, extra: object = {}) =>
-        send(200, { choices: [{ message: { role: 'assistant', content, ...extra } }], ...extra });
+        send(200, {
+          choices: [{ message: { role: 'assistant', content, ...extra }, finish_reason: 'stop' }],
+          ...extra,
+        });
       if (r.model === 'search-model')
         return send(200, {
           choices: [{ message: { role: 'assistant', content: 'Node 26 is LTS.' } }],

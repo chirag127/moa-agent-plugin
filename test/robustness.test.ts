@@ -45,7 +45,7 @@ function gateway(
 
 const reply = (content: string | null, extra: object = {}) => ({
   status: 200,
-  json: { choices: [{ message: { role: 'assistant', content, ...extra } }] },
+  json: { choices: [{ message: { role: 'assistant', content, ...extra }, finish_reason: 'stop' }] },
 });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 

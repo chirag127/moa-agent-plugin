@@ -1,6 +1,6 @@
 {
   "name": "ak-moa",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mixture of Agents: several models plan, critique and debate in parallel, with web search and nested MCP tools; one aggregator merges the advice for Claude.",
   "author": { "name": "chirag127", "url": "https://github.com/chirag127" },
   "homepage": "https://github.com/chirag127/moa-agent-plugin",

@@ -3,13 +3,50 @@ import type { Config, Reference } from './config.ts';
 import { type ChatMessage, chat, type ToolDef } from './llm.ts';
 import { type NestedTool, nestedTools } from './nested.ts';
 
+/**
+ * ok: a complete answer. truncated: finish_reason length, so the answer may be cut off.
+ * unknown: the gateway sent no finish_reason. error: no usable answer.
+ */
+export type Status = 'ok' | 'error' | 'truncated' | 'unknown';
+
 export interface AgentResult {
   model: string;
   role: string;
+  status: Status;
+  finishReason: string | null;
   answer: string;
   toolCalls: string[];
   citations: string[];
   error?: string;
+}
+
+/** Only ok and truncated answers go to the aggregator (truncated ones flagged). */
+export const usable = (r: AgentResult): boolean => r.status === 'ok' || r.status === 'truncated';
+
+/** Classify a final reply by its finish_reason and text. */
+export function classify(finishReason: string | null, answer: string): { status: Status; error?: string } {
+  if (finishReason === 'content_filter') {
+    return { status: 'error', error: 'the reply was blocked by a content filter (finish_reason content_filter)' };
+  }
+  if (!answer.trim()) return { status: 'error', error: `empty answer (finish_reason ${finishReason ?? 'missing'})` };
+  if (finishReason === 'length' || finishReason === 'max_tokens') return { status: 'truncated' };
+  if (!finishReason) return { status: 'unknown' };
+  return { status: 'ok' };
+}
+
+function settle(result: AgentResult, content: string | null, finishReason: string | null): AgentResult {
+  result.answer = content ?? '';
+  result.finishReason = finishReason;
+  const { status, error } = classify(finishReason, result.answer);
+  result.status = status;
+  if (error) result.error = error;
+  return result;
+}
+
+function fail(result: AgentResult, error: string): AgentResult {
+  result.status = 'error';
+  result.error = error;
+  return result;
 }
 
 const WEB_SEARCH: ToolDef = {
@@ -36,7 +73,15 @@ export async function runReference(
   task: string,
   signal?: AbortSignal,
 ): Promise<AgentResult> {
-  const result: AgentResult = { model: ref.model, role: ref.role, answer: '', toolCalls: [], citations: [] };
+  const result: AgentResult = {
+    model: ref.model,
+    role: ref.role,
+    status: 'error',
+    finishReason: null,
+    answer: '',
+    toolCalls: [],
+    citations: [],
+  };
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
     { role: 'user', content: task },
@@ -45,15 +90,14 @@ export async function runReference(
   try {
     nested = await nestedTools(cfg, signal);
   } catch (error) {
-    result.error = error instanceof Error ? error.message : String(error);
-    return result;
+    return fail(result, error instanceof Error ? error.message : String(error));
   }
   const byName = new Map(nested.map(t => [t.def.function.name, t]));
   const tools: ToolDef[] = [...(cfg.searchModel ? [WEB_SEARCH] : []), ...nested.map(t => t.def)];
   try {
     for (let step = 0; step < cfg.maxSteps; step++) {
       const last = step === cfg.maxSteps - 1;
-      const { message, citations } = await chat(cfg, {
+      const { message, citations, finishReason } = await chat(cfg, {
         model: ref.model,
         messages,
         tools,
@@ -62,10 +106,7 @@ export async function runReference(
       });
       result.citations.push(...citations);
       messages.push(message);
-      if (!message.tool_calls?.length) {
-        result.answer = message.content ?? '';
-        return result;
-      }
+      if (!message.tool_calls?.length) return settle(result, message.content, finishReason);
       const outputs = await Promise.all(
         message.tool_calls.map(async call => {
           result.toolCalls.push(call.function.name);
@@ -98,16 +139,13 @@ export async function runReference(
         messages.push({ role: 'tool', tool_call_id: out.id, content: clip(out.text, cfg.maxToolChars) });
       }
     }
-    result.answer = 'No final answer within the step limit.';
+    return fail(result, `no final answer within the step limit (MOA_MAX_STEPS ${cfg.maxSteps})`);
   } catch (error) {
     const errorText = error instanceof Error ? error.message : String(error);
     // Only a failure after a tool round trip suggests the model rejects tool use. Do not
     // match on the error text: it starts with the model name, which may contain "tool".
     const afterToolUse = messages.some(m => m.role === 'tool');
-    if (signal?.aborted || !afterToolUse) {
-      result.error = errorText;
-      return result;
-    }
+    if (signal?.aborted || !afterToolUse) return fail(result, errorText);
     // Some gateway models reject tool round trips (for example HTTP 502 invalid tool call).
     // Ask once more with no tools, passing any tool output gathered so far as plain text.
     const gathered = messages
@@ -115,7 +153,7 @@ export async function runReference(
       .map(m => m.content)
       .join('\n\n');
     try {
-      const { message } = await chat(cfg, {
+      const { message, finishReason } = await chat(cfg, {
         model: ref.model,
         signal,
         messages: [
@@ -123,12 +161,11 @@ export async function runReference(
           { role: 'user', content: gathered ? `${task}\n\nResearch gathered so far:\n${gathered}` : task },
         ],
       });
-      result.answer = message.content ?? '';
       result.toolCalls.push('(fallback: answered without tools)');
+      return settle(result, message.content, finishReason);
     } catch (fallbackError) {
       const second = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-      result.error = `${errorText}; fallback without tools also failed: ${second}`;
+      return fail(result, `${errorText}; fallback without tools also failed: ${second}`);
     }
   }
-  return result;
 }

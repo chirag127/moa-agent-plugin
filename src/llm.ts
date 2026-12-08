@@ -27,9 +27,11 @@ export interface ChatRequest {
 export interface ChatResult {
   message: ChatMessage;
   citations: string[];
+  /** The first choice's finish_reason, or null when the gateway sent none. */
+  finishReason: string | null;
 }
 interface Completion {
-  choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+  choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string | null }>;
   citations?: string[];
   search_results?: Array<{ url?: string }>;
 }
@@ -68,7 +70,8 @@ export async function chat(cfg: Config, req: ChatRequest): Promise<ChatResult> {
       const raw = await res.text();
       if (res.ok) {
         const json = JSON.parse(raw) as Completion;
-        const message = json.choices?.[0]?.message;
+        const choice = json.choices?.[0];
+        const message = choice?.message;
         if (!message) throw new Error(`no choices in response: ${raw.slice(0, 200)}`);
         const citations = [
           ...(json.citations ?? []),
@@ -81,6 +84,7 @@ export async function chat(cfg: Config, req: ChatRequest): Promise<ChatResult> {
             ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}),
           },
           citations,
+          finishReason: typeof choice.finish_reason === 'string' && choice.finish_reason ? choice.finish_reason : null,
         };
       }
       lastError = `HTTP ${res.status}: ${raw.slice(0, 300)}`;
