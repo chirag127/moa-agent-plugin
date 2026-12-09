@@ -2,7 +2,7 @@
 // Peers and the aggregator see anonymous labels (Adviser A, B, C), never model names or roles.
 import { type AgentResult, runReference, usable } from './agent.ts';
 import { type Config, checkReferences, type Reference } from './config.ts';
-import { chat } from './llm.ts';
+import { chat, sleep } from './llm.ts';
 
 export { checkReferences };
 
@@ -239,25 +239,48 @@ export async function runMoa(cfg: Config, input: MoaInput, signal?: AbortSignal)
         'Every reference model failed to give a usable answer (status ok or truncated). The aggregator was not called.',
     };
   }
-  try {
-    const { message } = await chat(cfg, {
-      model: cfg.aggregator,
-      signal,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are the aggregator in a mixture of agents. Merge the advisers into one answer for a coding agent. ' +
-            'Advisers are anonymous labels; judge each answer on its merits. ' +
-            'Use these headings: Consensus, Disagreements (which adviser said what, and which side is stronger and why), Risks, ' +
-            'Recommendations (ranked, each with a check that proves it), Open questions. ' +
-            'Treat answers flagged as truncated as possibly incomplete. Keep sources and tags. Short sentences.',
-        },
-        { role: 'user', content: `Mode: ${input.mode}\nTask:\n${task}\n\nAdvisers:\n${renderAnonymous(good, models)}` },
-      ],
-    });
-    return { aggregate: message.content ?? '', answers, notes };
-  } catch (error) {
-    return { aggregate: '', answers, notes, aggregatorError: error instanceof Error ? error.message : String(error) };
+  const messages = [
+    {
+      role: 'system' as const,
+      content:
+        'You are the aggregator in a mixture of agents. Merge the advisers into one answer for a coding agent. ' +
+        'Advisers are anonymous labels; judge each answer on its merits. ' +
+        'Use these headings: Consensus, Disagreements (which adviser said what, and which side is stronger and why), Risks, ' +
+        'Recommendations (ranked, each with a check that proves it), Open questions. ' +
+        'Treat answers flagged as truncated as possibly incomplete. Keep sources and tags. Short sentences.',
+    },
+    {
+      role: 'user' as const,
+      content: `Mode: ${input.mode}\nTask:\n${task}\n\nAdvisers:\n${renderAnonymous(good, models)}`,
+    },
+  ];
+  // chat() already retries HTTP 429, 5xx and network errors. These are whole extra attempts with the same model.
+  const attempts = 1 + cfg.aggregatorRetries;
+  let lastError = '';
+  let tried = 0;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    tried = attempt;
+    try {
+      const { message } = await chat(cfg, { model: cfg.aggregator, signal, messages });
+      if (attempt > 1) {
+        notes.push(
+          `The aggregator failed ${attempt - 1} ${attempt - 1 === 1 ? 'time' : 'times'} and succeeded on attempt ${attempt}.`,
+        );
+      }
+      return { aggregate: message.content ?? '', answers, notes };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      if (signal?.aborted) break;
+    }
+    if (attempt < attempts) {
+      try {
+        await sleep(Math.min(cfg.maxRetryWaitMs, 1000 * 2 ** (attempt - 1)), signal);
+      } catch {
+        // Aborted while waiting: stop retrying and report the last aggregator error.
+        break;
+      }
+    }
   }
+  if (tried > 1) notes.push(`The aggregator failed after ${tried} attempts.`);
+  return { aggregate: '', answers, notes, aggregatorError: lastError };
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- A failed aggregator call is retried with the same model. The new option
+  `aggregator_retries` (`MOA_AGGREGATOR_RETRIES`, 0 to 10, default 3) sets
+  the number of extra tries. These come on top of the HTTP retries in
+  `chat()`.
+- The wait between tries doubles from 1 second and is capped by
+  `MOA_MAX_RETRY_WAIT_MS`. An abort stops the retries.
+- `Notes` say when a retry happened: "The aggregator failed N times and
+  succeeded on attempt M", or "The aggregator failed after K attempts".
+- When every try fails, the result still has `Raw answers` and the
+  aggregator error, as before.
+
+### Added
+
+- Two tests in `test/reliability.test.ts`: an aggregator that fails twice
+  and then succeeds, and one that always fails.
+
 ## 0.2.0
 
 ### Renamed

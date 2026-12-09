@@ -47,6 +47,7 @@ Then set the plugin options:
 | `aggregator` | The model that merges the advice |
 | `search_model` | A search-grounded model for `web_search`, or empty |
 | `mcp_config` | Path to a `.mcp.json`-style file of stdio servers, or empty |
+| `aggregator_retries` | Extra tries with the same aggregator when it fails, 0 to 10 (default 3) |
 
 Optional environment variables: `MOA_MAX_STEPS` (default 8), `MOA_TIMEOUT_MS`
 (600000), `MOA_RETRIES` (6), `MOA_MAX_TOOL_CHARS` (20000),

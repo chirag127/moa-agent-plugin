@@ -21,6 +21,8 @@ export interface Config {
   retries: number;
   maxToolChars: number;
   maxRetryWaitMs: number;
+  /** Extra aggregator attempts after a failed one, on top of the HTTP retries inside chat(). */
+  aggregatorRetries: number;
 }
 
 const DEFAULT_ROLE_ORDER: Role[] = ['planner', 'critic', 'devil'];
@@ -96,5 +98,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     retries: int(env, 'MOA_RETRIES', 6, 0, 20),
     maxToolChars: int(env, 'MOA_MAX_TOOL_CHARS', 20_000, 1_000, 500_000),
     maxRetryWaitMs: int(env, 'MOA_MAX_RETRY_WAIT_MS', 30_000, 0, 600_000),
+    aggregatorRetries: int(env, 'MOA_AGGREGATOR_RETRIES', 3, 0, 10),
   };
 }

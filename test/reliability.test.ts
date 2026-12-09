@@ -447,3 +447,61 @@ test('a double failure (tool round trip, then no-tools fallback) keeps model nam
     gw.close();
   }
 });
+
+test('a failing aggregator is retried, and Notes say how many attempts it took', async () => {
+  let aggCalls = 0;
+  const gw = await gateway(r => {
+    if (r.model === 'agg') {
+      aggCalls++;
+      return aggCalls <= 2 ? { status: 500, json: { error: { message: 'busy' } } } : reply('MERGED-AFTER-RETRY');
+    }
+    return reply('GOOD-TEXT');
+  });
+  try {
+    const r = await call(
+      { MOA_BASE_URL: gw.url, MOA_REFERENCES: 'ref-a,ref-b', MOA_AGGREGATOR: 'agg', MOA_MAX_RETRY_WAIT_MS: '5' },
+      'moa_advise',
+      { task: 'Q' },
+    );
+    assert.equal(r.isError, undefined, r.content[0].text);
+    assert.equal(aggCalls, 3);
+    const text = r.content[0].text;
+    const [head, rest = ''] = text.split('# Raw answers');
+    assert.match(head, /MERGED-AFTER-RETRY/);
+    const notes = rest.split('# Notes')[1] ?? '';
+    assert.match(notes, /The aggregator failed 2 times and succeeded on attempt 3/);
+    assert.doesNotMatch(notes, /Aggregator failed:/);
+  } finally {
+    gw.close();
+  }
+});
+
+test('an aggregator that always fails is tried 1 + MOA_AGGREGATOR_RETRIES times, and raw answers stay', async () => {
+  const gw = await gateway(r =>
+    r.model === 'agg' ? { status: 500, json: { error: { message: 'down' } } } : reply('GOOD-TEXT'),
+  );
+  try {
+    const env = {
+      MOA_BASE_URL: gw.url,
+      MOA_REFERENCES: 'ref-a,ref-b',
+      MOA_AGGREGATOR: 'agg',
+      MOA_MAX_RETRY_WAIT_MS: '5',
+    };
+    const r = await call(env, 'moa_advise', { task: 'Q' });
+    // Default MOA_AGGREGATOR_RETRIES is 3, so 4 attempts in all.
+    assert.equal(gw.seen.filter(s => s.model === 'agg').length, 4);
+    const text = r.content[0].text;
+    const [head, rest = ''] = text.split('# Raw answers');
+    assert.match(head, /\(none\)/);
+    const [raw, notes = ''] = rest.split('# Notes');
+    assert.match(raw, /GOOD-TEXT/);
+    assert.match(notes, /The aggregator failed after 4 attempts/);
+    assert.match(notes, /Aggregator failed: .*HTTP 500/);
+
+    gw.seen.length = 0;
+    await call({ ...env, MOA_AGGREGATOR_RETRIES: '1' }, 'moa_advise', { task: 'Q' });
+    assert.equal(gw.seen.filter(s => s.model === 'agg').length, 2);
+  } finally {
+    gw.close();
+  }
+});

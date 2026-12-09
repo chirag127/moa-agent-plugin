@@ -38,7 +38,8 @@ interface Completion {
 
 class FatalHttpError extends Error {}
 
-const sleep = (ms: number, signal?: AbortSignal) =>
+/** Wait ms, or reject with the abort reason as soon as the signal aborts. */
+export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const timer = setTimeout(resolve, ms);
     signal?.addEventListener(
